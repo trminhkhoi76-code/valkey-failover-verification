@@ -110,13 +110,7 @@
     },
     "aws_route_table": {
       "public": {
-        "vpc_id": "${aws_vpc.lab.id}",
-        "route": [
-          {
-            "cidr_block": "0.0.0.0/0",
-            "gateway_id": "${aws_internet_gateway.lab.id}"
-          }
-        ]
+        "vpc_id": "${aws_vpc.lab.id}"
       }
     },
     "aws_route_table_association": {
@@ -129,56 +123,15 @@
       "client": {
         "name": "valkey-lab-client",
         "vpc_id": "${aws_vpc.lab.id}",
-        "description": "No inbound; outbound for AWS APIs and dependency downloads",
-        "egress": [
-          {
-            "from_port": 0,
-            "to_port": 0,
-            "protocol": "-1",
-            "cidr_blocks": [
-              "0.0.0.0/0"
-            ]
-          }
-        ]
+        "description": "No inbound; outbound for AWS APIs and dependency downloads"
       },
       "nlb": {
         "name": "valkey-lab-nlb",
-        "vpc_id": "${aws_vpc.lab.id}",
-        "ingress": [
-          {
-            "from_port": 6379,
-            "to_port": 6379,
-            "protocol": "tcp",
-            "security_groups": [
-              "${aws_security_group.client.id}"
-            ]
-          }
-        ],
-        "egress": [
-          {
-            "from_port": 6379,
-            "to_port": 6379,
-            "protocol": "tcp",
-            "cidr_blocks": [
-              "${aws_vpc.lab.cidr_block}"
-            ]
-          }
-        ]
+        "vpc_id": "${aws_vpc.lab.id}"
       },
       "cache": {
         "name": "valkey-lab-cache",
-        "vpc_id": "${aws_vpc.lab.id}",
-        "ingress": [
-          {
-            "from_port": 6379,
-            "to_port": 6379,
-            "protocol": "tcp",
-            "security_groups": [
-              "${aws_security_group.client.id}",
-              "${aws_security_group.nlb.id}"
-            ]
-          }
-        ]
+        "vpc_id": "${aws_vpc.lab.id}"
       }
     },
     "aws_elasticache_subnet_group": {
@@ -300,11 +253,61 @@
           "aws_route_table_association.public",
           "aws_lb_listener.lab",
           "aws_iam_role_policy.router",
-          "aws_iam_role_policy_attachment.ssm"
+          "aws_iam_role_policy_attachment.ssm",
+          "aws_route.public_internet",
+          "aws_vpc_security_group_ingress_rule.nlb_from_client",
+          "aws_vpc_security_group_ingress_rule.cache_from_client",
+          "aws_vpc_security_group_ingress_rule.cache_from_nlb",
+          "aws_vpc_security_group_egress_rule.client_outbound",
+          "aws_vpc_security_group_egress_rule.nlb_to_cache"
         ],
         "tags": {
           "Name": "valkey-failover-lab-client"
         }
+      }
+    },
+    "aws_route": {
+      "public_internet": {
+        "route_table_id": "${aws_route_table.public.id}",
+        "destination_cidr_block": "0.0.0.0/0",
+        "gateway_id": "${aws_internet_gateway.lab.id}"
+      }
+    },
+    "aws_vpc_security_group_ingress_rule": {
+      "nlb_from_client": {
+        "security_group_id": "${aws_security_group.nlb.id}",
+        "referenced_security_group_id": "${aws_security_group.client.id}",
+        "ip_protocol": "tcp",
+        "from_port": 6379,
+        "to_port": 6379
+      },
+      "cache_from_client": {
+        "security_group_id": "${aws_security_group.cache.id}",
+        "referenced_security_group_id": "${aws_security_group.client.id}",
+        "ip_protocol": "tcp",
+        "from_port": 6379,
+        "to_port": 6379
+      },
+      "cache_from_nlb": {
+        "security_group_id": "${aws_security_group.cache.id}",
+        "referenced_security_group_id": "${aws_security_group.nlb.id}",
+        "ip_protocol": "tcp",
+        "from_port": 6379,
+        "to_port": 6379
+      }
+    },
+    "aws_vpc_security_group_egress_rule": {
+      "client_outbound": {
+        "security_group_id": "${aws_security_group.client.id}",
+        "cidr_ipv4": "0.0.0.0/0",
+        "ip_protocol": "-1"
+      },
+      "nlb_to_cache": {
+        "security_group_id": "${aws_security_group.nlb.id}",
+        "referenced_security_group_id": "${aws_security_group.cache.id}",
+        "ip_protocol": "tcp",
+        "from_port": 6379,
+        "to_port": 6379
       }
     }
   },
