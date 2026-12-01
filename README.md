@@ -1,3 +1,108 @@
 # Valkey failover verification
 
-Standalone sandbox for validating Redisson recovery after ElastiCache failover.
+Disposable AWS sandbox to compare the original and proposed Redisson configurations across both network paths during the **same real ElastiCache TestFailover**.
+
+```mermaid
+flowchart LR
+  A["before-nlb / after-nlb"] --> N["Internal NLB"]
+  B["before-direct / after-direct"] --> D["Primary DNS"]
+  N --> P["Valkey primary A"]
+  D --> P
+  P -. replication .-> R["Replica B"]
+  N -. target switches after promotion .-> R
+  D -. DNS switches after promotion .-> R
+```
+
+## What is deployed
+
+- One Amazon Linux 2023 EC2 t3.small, public outbound only, **no inbound**. Session Manager for access; no NAT gateway or SSH key.
+- Dedicated VPC, two private cache subnets in separate AZs, two-node ElastiCache Valkey replication group (cluster mode disabled, Multi-AZ/automatic failover).
+- Internal TCP NLB, static frontend IP per AZ, cross-zone enabled. A separate EC2 reconciler checks the resolved primary with a fresh SET/GET, registers its IP in the NLB target group and deregisters the old one. Target changes are logged; the TCP health check alone cannot identify primary vs replica. This is a lab implementation, not a claim about the existing Staging NLB controller.
+- Four independent Java processes, each constructing exactly one RedissonClient. No automatic Java service restart. A separate fresh TCP/RESP SET/GET probe continuously tests both paths. All keys have TTL, all data is synthetic.
+- Terraform JSON configuration is native Terraform syntax. Source is embedded in compressed EC2 user data; EC2 builds the jar with Maven. GitHub Actions separately compiles the same source and version. No external artifact hosting or container registry required.
+
+## Configuration comparison
+
+| Process | Path | DNS monitoring | Configuration |
+|---|---|---:|---|
+| before-nlb | NLB | -1 | Original |
+| after-nlb | NLB | 5000 ms | Proposed |
+| before-direct | Primary endpoint | -1 | Original |
+| after-direct | Primary endpoint | 5000 ms | Proposed |
+
+Redisson 3.40.2 and Valkey 8.0 are provisional lab defaults, not verified production versions. Set REDISSON_VERSION to the actual dependency before drawing production conclusions; the Java API may need adjustment for other releases. Both variants preserve JsonJacksonCodec; both use four worker and four Netty threads to fit the lab. After uses explicit DNS monitoring and library defaults for omitted subscription settings. Verify effective settings against the real application. Plain TCP without authentication is intentional for an isolated synthetic-data lab, not suitable for production.
+
+## One-time AWS/GitHub setup (before merging)
+
+Use a **disposable AWS account**. Do not reuse production credentials, replication group or VPC.
+
+1. Create an existing private S3 state bucket in the selected region: block public access, enable versioning and encryption. Terraform uses S3 native locking; the state key is `valkey-failover-verification/terraform.tfstate`. The bucket is intentionally outside the lab lifecycle.
+2. Use the existing IAM user `github-valkey-terraform` with programmatic access keys and `sts:AssumeRole` permission on `arn:aws:iam::134604497416:role/Valkey-GithubAction`. The role trust policy must allow that IAM user's ARN. No OIDC provider required. Do not use root credentials. The same sandbox role is used for plan, apply and destroy; IAM permissions are therefore not separated between jobs.
+3. Create GitHub environments `sandbox-plan` and `sandbox-apply`. Restrict apply to main; require reviewer approval for plan on this public repository if the repository plan supports it. Only trusted same-repository PRs run cloud plan; fork PRs run offline validation only. Restrict who can push branches. Because plan and apply share a deployment-capable role, only approve trusted PR code and never expose these credentials to untrusted PRs. Separate roles are recommended outside this disposable lab.
+4. In each environment (`sandbox-plan`, `sandbox-apply`), add environment secrets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for the authorized IAM user. Never commit keys or use shared repository-wide secrets for apply. Rotate/delete these keys after testing. Require approval before exposing credentials to PR jobs, especially on this public repository.
+5. Repository Actions variables:
+
+| Variable | Required | Purpose |
+|---|---|---|
+| AWS_ACCOUNT_ID | yes | Must be `134604497416` (matches the configured role) |
+| TF_STATE_BUCKET | yes | Existing private state bucket |
+| AWS_REGION | yes for Sydney lab | Set `ap-southeast-2`; workflow fallback is ap-northeast-1 |
+| REDISSON_VERSION | no | Default 3.40.2 |
+
+The shared role requires read/discovery permissions for EC2, ElastiCache, ELBv2, IAM and public SSM AMI parameters, S3 state read/write and lock access, and sandbox provisioning/deletion permissions (EC2 networking/instances, ELBv2, ElastiCache, named lab IAM role/profile and restricted iam:PassRole to EC2). Use a sandbox permission boundary or scoped policy, and align regional conditions with AWS_REGION. AWS may require first-use service-linked role creation. The role ARN is fixed in the workflow; AWS_PLAN_ROLE_ARN and AWS_APPLY_ROLE_ARN variables are no longer read. No access keys are committed. IAM bootstrap is manual because the workflow needs credentials and role trust before its first run.
+
+Workflow: PR -> Java build + Python compile + Terraform validate -> Terraform plan (same repo PR); push to main -> validate -> plan -> apply. Manual apply/destroy available only on main. State is not exposed as an artifact. Review the plan before merging. Costs accrue until cleanup (two cache nodes, EC2, EBS, public IPv4, NLB and traffic).
+
+## Run actual failover
+
+After apply, obtain outputs from Terraform (initialize the same backend locally) or the apply job. EC2 creation success does not mean cloud-init has finished.
+
+```bash
+aws ssm start-session --target INSTANCE_ID --region ap-northeast-1
+sudo cloud-init status --wait
+sudo systemctl status valkey-router valkey-independent valkey-before-nlb valkey-after-nlb valkey-before-direct valkey-after-direct --no-pager
+sudo journalctl -u 'valkey-*' -o short-iso-precise --since '5 minutes ago' --no-pager
+```
+
+Wait until all four clients have sustained successful SET/GET and both independent probes are OK for at least 60 seconds. Record UTC start timestamp. Use two SSM sessions to keep the following evidence visible:
+
+```bash
+sudo journalctl -f -u 'valkey-*' -o short-iso-precise
+# In another session, actual TCP peers + PIDs, not just DNS lookup:
+while true; do date -u +%FT%TZ; sudo ss -ntp '( dport = :6379 )'; sleep 2; done
+```
+
+Run from a terminal with AWS credentials authorized to test the sandbox (not from Java EC2):
+
+```bash
+bash scripts/failover.sh SANDBOX_ACCOUNT_ID ap-northeast-1
+```
+
+The script checks AWS account and the fixed lab replication group, explicitly prompts before triggering AWS TestFailover, captures request, topology and event evidence locally, then observes for five minutes. It never restarts Java or modifies production. The AWS operation is asynchronous. Verify the new primary is different, and extend observation to at least five minutes AFTER both independent probes recover. Repeat only after the replication group is available and AWS has finished node replacement. Save journal and socket outputs before destroy.
+
+```bash
+# In SSM, substitute actual UTC time:
+sudo journalctl -u 'valkey-*' --since 'YYYY-MM-DD HH:MM:SS UTC' -o short-iso-precise --no-pager
+sudo systemctl show -p MainPID -p NRestarts -p ActiveEnterTimestamp valkey-before-nlb valkey-after-nlb valkey-before-direct valkey-after-direct
+```
+
+Export logs by saving the SSM terminal output to files. Redisson DEBUG connection logs and ss show actual peer; for direct clients verify the peer switches from old to new primary IP. For NLB clients expect a stable NLB frontend IP set, not backend IP in the socket list. Router logs show backend targets changing. TCP health alone is insufficient; independent write probes establish when each path is writable.
+
+## Acceptance and evidence
+
+Use actual logs, not expected results. Proposed criteria: 60 consecutive successful SET/GET operations within a sustained recovery window, first success of the streak within 60s of infrastructure write recovery, unchanged client ID/PID, no START/STOP or restart, primary promotion confirmed. Observe baseline for five minutes after infrastructure recovery; if original also recovers, mark not reproduced, not fixed-by-proof.
+
+| Variant | First error | Path writable UTC | First sustained success UTC | Recovery seconds | PID/client ID same | Actual outcome |
+|---|---|---|---|---|---|---|
+| before-nlb | | | | | | |
+| after-nlb | | | | | | |
+| before-direct | | | | | | |
+| after-direct | | | | | | |
+
+Recovery seconds = first success of sustained streak minus independent path's first sustained success (retain signed difference if client recovered earlier). Capture commit SHA, Redisson/Java/Valkey versions, AWS events/topology, DNS samples, NLB target state, Java logs, TCP peers and service restart count. If an endpoint never becomes writable, result is infrastructure failure/inconclusive for Redisson. If BEFORE and AFTER both recover, issue not reproduced under that scenario. Repeat up to three independent failovers subject to AWS limits and stable replication. This validates a production-like topology, not actual production behavior; match actual version, resolver, TLS, workload and NLB behavior before claiming equivalence. No automatic failover on merge.
+
+## Cleanup
+
+GitHub Actions -> Valkey lab Terraform -> Run workflow on main -> operation destroy -> confirmation DESTROY-LAB. Save evidence first. Alternatively use Terraform destroy from the same backend and sandbox account. Verify all tagged resources have been removed; keep the state bucket if needed. Re-merging to main will provision the lab again. Do not leave it running.
+
+References: [AWS TestFailover](https://docs.aws.amazon.com/AmazonElastiCache/latest/APIReference/API_TestFailover.html), [ElastiCache Multi-AZ](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/AutoFailover.html), [Redisson config](https://redisson.pro/docs/configuration/), [S3 backend](https://developer.hashicorp.com/terraform/language/backend/s3).
