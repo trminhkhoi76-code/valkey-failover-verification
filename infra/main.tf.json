@@ -231,6 +231,40 @@
         "cidr_ipv4": "0.0.0.0/0",
         "ip_protocol": "-1"
       }
+    },
+    "aws_cloudwatch_log_group": {
+      "probes": {
+        "name": "/valkey-failover-lab/probes",
+        "retention_in_days": 7
+      }
+    },
+    "aws_iam_role_policy": {
+      "cloudwatch": {
+        "name": "valkey-probe-cloudwatch-logs",
+        "role": "${aws_iam_role.client.name}",
+        "policy": "${jsonencode({Version=\"2012-10-17\",Statement=[{Effect=\"Allow\",Action=[\"logs:DescribeLogGroups\"],Resource=\"*\"},{Effect=\"Allow\",Action=[\"logs:CreateLogGroup\",\"logs:DescribeLogStreams\",\"logs:CreateLogStream\",\"logs:PutLogEvents\"],Resource=[aws_cloudwatch_log_group.probes.arn,format(\"%s:*\",aws_cloudwatch_log_group.probes.arn)]}]})}"
+      }
+    },
+    "aws_ssm_association": {
+      "cloudwatch": {
+        "name": "AWS-RunShellScript",
+        "association_name": "valkey-probe-cloudwatch-setup",
+        "targets": {
+          "key": "InstanceIds",
+          "values": [
+            "${aws_instance.client.id}"
+          ]
+        },
+        "parameters": {
+          "commands": "${format(\"echo %s | base64 -d | /bin/bash\",base64encode(file(\"${path.module}/cloudwatch-setup.sh\")))}",
+          "executionTimeout": "900"
+        },
+        "wait_for_success_timeout_seconds": 900,
+        "depends_on": [
+          "aws_iam_role_policy.cloudwatch",
+          "aws_iam_role_policy_attachment.ssm"
+        ]
+      }
     }
   },
   "output": {
@@ -242,6 +276,9 @@
     },
     "primary_endpoint": {
       "value": "${aws_elasticache_replication_group.lab.primary_endpoint_address}"
+    },
+    "cloudwatch_log_group": {
+      "value": "${aws_cloudwatch_log_group.probes.name}"
     }
   }
 }

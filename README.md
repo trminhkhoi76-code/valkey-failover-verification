@@ -53,6 +53,23 @@ The shared role requires read/discovery permissions for EC2, ElastiCache, IAM an
 
 Workflow: PR -> Java build + Python compile + Terraform validate -> Terraform plan (same repo PR); push to main -> validate -> plan -> apply. Manual apply/destroy available only on main. State is not exposed as an artifact. Review the plan before merging. Costs accrue until cleanup (two cache nodes, EC2, EBS, public IPv4 and traffic).
 
+## CloudWatch Logs (read probes without an EC2 session)
+
+Terraform creates `/valkey-failover-lab/probes` with seven-day retention and grants the existing EC2 role log-write access to this group. A one-time SSM State Manager association runs `infra/cloudwatch-setup.sh` on the existing client instance, installs the unified CloudWatch agent, and exports the three service journals via independent systemd exporters. No Java service restart or EC2 user-data change is required. Expected migration plan: three resources added (log group, inline IAM policy and SSM association); verify the plan before merge and stop if EC2 or Valkey is replaced. This uses the existing instance and S3 backend.
+
+Before applying, the GitHub deployment role needs permissions to manage this log group (including tagging and retention), create/read/update/delete the SSM association for AWS-RunShellScript, and manage the named EC2 role's inline policy (already required by earlier revisions). Restrict to this sandbox account/region and resources wherever supported. The instance must be online in Systems Manager. If the association fails, inspect its execution output and the agent log at `/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log`.
+
+In CloudWatch > Logs > Log groups > `/valkey-failover-lab/probes`, streams are `INSTANCE_ID/before-direct`, `INSTANCE_ID/after-direct` and `INSTANCE_ID/independent`. In Logs Insights, select the group and run:
+
+```sql
+fields @timestamp, @logStream, @message
+| filter @message like /RESULT|INDEPENDENT_PROBE|START|CONFIG|STOP/
+| sort @timestamp desc
+| limit 200
+```
+
+Use embedded Java/Python UTC timestamps rather than CloudWatch collection timestamps for recovery calculations. Historical journal entries available on the instance may be uploaded at installation time; the CloudWatch timestamp is collection time, not proof of original event time. The local journal remains the authoritative fallback; exporters keep cursors to avoid routine replay, but logs can be duplicated after crashes. Check both clients and the independent stream for live entries before triggering failover. Retain AWS topology/events and actual socket-peer evidence separately. Log ingestion/storage and Logs Insights queries can incur charges; export evidence before destroying the lab (the log group is deleted by Terraform destroy).
+
 ## Run actual failover
 
 After apply, obtain outputs from Terraform (initialize the same backend locally) or the apply job. EC2 creation success does not mean cloud-init has finished.
