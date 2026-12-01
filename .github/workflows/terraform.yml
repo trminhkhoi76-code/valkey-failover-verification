@@ -72,13 +72,16 @@ jobs:
       - name: Check configuration
         run: |
           test -n "$STATE_BUCKET"
-          test -n "$TF_VAR_aws_account_id"
+          if [[ "$TF_VAR_aws_account_id" != "134604497416" ]]; then
+            echo "::error::AWS_ACCOUNT_ID must match the configured Valkey-GithubAction role account"
+            exit 1
+          fi
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           role-skip-session-tagging: true
-          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          role-to-assume: arn:aws:iam::134604497416:role/Valkey-GithubAction
           aws-region: ${{ env.AWS_REGION }}
           retry-max-attempts: 3
       - name: Verify assumed AWS account
@@ -111,13 +114,16 @@ jobs:
       - name: Check configuration
         run: |
           test -n "$STATE_BUCKET"
-          test -n "$TF_VAR_aws_account_id"
+          if [[ "$TF_VAR_aws_account_id" != "134604497416" ]]; then
+            echo "::error::AWS_ACCOUNT_ID must match the configured Valkey-GithubAction role account"
+            exit 1
+          fi
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           role-skip-session-tagging: true
-          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          role-to-assume: arn:aws:iam::134604497416:role/Valkey-GithubAction
           aws-region: ${{ env.AWS_REGION }}
           retry-max-attempts: 3
       - name: Verify assumed AWS account
@@ -151,13 +157,16 @@ jobs:
       - name: Check configuration
         run: |
           test -n "$STATE_BUCKET"
-          test -n "$TF_VAR_aws_account_id"
+          if [[ "$TF_VAR_aws_account_id" != "134604497416" ]]; then
+            echo "::error::AWS_ACCOUNT_ID must match the configured Valkey-GithubAction role account"
+            exit 1
+          fi
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           role-skip-session-tagging: true
-          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          role-to-assume: arn:aws:iam::134604497416:role/Valkey-GithubAction
           aws-region: ${{ env.AWS_REGION }}
           retry-max-attempts: 3
       - name: Verify assumed AWS account

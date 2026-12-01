@@ -37,21 +37,19 @@ Redisson 3.40.2 and Valkey 8.0 are provisional lab defaults, not verified produc
 Use a **disposable AWS account**. Do not reuse production credentials, replication group or VPC.
 
 1. Create an existing private S3 state bucket in the selected region: block public access, enable versioning and encryption. Terraform uses S3 native locking; the state key is `valkey-failover-verification/terraform.tfstate`. The bucket is intentionally outside the lab lifecycle.
-2. Create IAM user(s) with programmatic access keys and `sts:AssumeRole` permission on the intended role only. Create `github-valkey-terraform-plan` and `github-valkey-terraform-apply` with trust policy allowing `sts:AssumeRole` by their corresponding IAM user ARN. No OIDC provider required. Prefer distinct IAM users/keys for plan and apply; sharing a single user that can assume both roles defeats separation. Do not use root credentials.
-3. Create GitHub environments `sandbox-plan` and `sandbox-apply`. Restrict apply to main; require reviewer approval for plan on this public repository if the repository plan supports it. Only trusted same-repository PRs run cloud plan; fork PRs run offline validation only. Restrict who can push branches. Do not grant write infrastructure permissions to plan role.
-4. In each environment (`sandbox-plan`, `sandbox-apply`), add environment secrets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for its corresponding user. Never commit keys or use shared repository-wide secrets for apply. Rotate/delete these keys after testing. Require approval before exposing credentials to PR jobs, especially on this public repository.
+2. Use the existing IAM user `github-valkey-terraform` with programmatic access keys and `sts:AssumeRole` permission on `arn:aws:iam::134604497416:role/Valkey-GithubAction`. The role trust policy must allow that IAM user's ARN. No OIDC provider required. Do not use root credentials. The same sandbox role is used for plan, apply and destroy; IAM permissions are therefore not separated between jobs.
+3. Create GitHub environments `sandbox-plan` and `sandbox-apply`. Restrict apply to main; require reviewer approval for plan on this public repository if the repository plan supports it. Only trusted same-repository PRs run cloud plan; fork PRs run offline validation only. Restrict who can push branches. Because plan and apply share a deployment-capable role, only approve trusted PR code and never expose these credentials to untrusted PRs. Separate roles are recommended outside this disposable lab.
+4. In each environment (`sandbox-plan`, `sandbox-apply`), add environment secrets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for the authorized IAM user. Never commit keys or use shared repository-wide secrets for apply. Rotate/delete these keys after testing. Require approval before exposing credentials to PR jobs, especially on this public repository.
 5. Repository Actions variables:
 
 | Variable | Required | Purpose |
 |---|---|---|
-| AWS_ACCOUNT_ID | yes | Explicit sandbox account ID |
-| AWS_PLAN_ROLE_ARN | yes | Read-only infrastructure discovery + S3 state read/lock role |
-| AWS_APPLY_ROLE_ARN | yes | Sandbox deployment role |
+| AWS_ACCOUNT_ID | yes | Must be `134604497416` (matches the configured role) |
 | TF_STATE_BUCKET | yes | Existing private state bucket |
-| AWS_REGION | no | Default ap-northeast-1 |
+| AWS_REGION | yes for Sydney lab | Set `ap-southeast-2`; workflow fallback is ap-northeast-1 |
 | REDISSON_VERSION | no | Default 3.40.2 |
 
-Plan role requires read/discovery permissions for EC2, ElastiCache, ELBv2, IAM and public SSM AMI parameters, plus ListBucket/GetObject and Get/Put/DeleteObject on the lock object only. Apply role additionally requires state PutObject and sandbox provisioning/deletion permissions (EC2 networking/instances, ELBv2, ElastiCache, named lab IAM role/profile and restricted iam:PassRole to EC2); use a sandbox permission boundary or scoped policy. AWS may require first-use service-linked role creation. No actual account or role ARN is committed. IAM bootstrap is manual because the workflow needs credentials and role trust before its first run.
+The shared role requires read/discovery permissions for EC2, ElastiCache, ELBv2, IAM and public SSM AMI parameters, S3 state read/write and lock access, and sandbox provisioning/deletion permissions (EC2 networking/instances, ELBv2, ElastiCache, named lab IAM role/profile and restricted iam:PassRole to EC2). Use a sandbox permission boundary or scoped policy, and align regional conditions with AWS_REGION. AWS may require first-use service-linked role creation. The role ARN is fixed in the workflow; AWS_PLAN_ROLE_ARN and AWS_APPLY_ROLE_ARN variables are no longer read. No access keys are committed. IAM bootstrap is manual because the workflow needs credentials and role trust before its first run.
 
 Workflow: PR -> Java build + Python compile + Terraform validate -> Terraform plan (same repo PR); push to main -> validate -> plan -> apply. Manual apply/destroy available only on main. State is not exposed as an artifact. Review the plan before merging. Costs accrue until cleanup (two cache nodes, EC2, EBS, public IPv4, NLB and traffic).
 
