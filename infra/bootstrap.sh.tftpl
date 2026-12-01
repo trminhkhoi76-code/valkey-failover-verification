@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-dnf install -y java-17-amazon-corretto-devel maven python3 awscli-2
+dnf install -y java-17-amazon-corretto-devel maven python3
 install -d -m 0755 /opt/valkey-lab/src/main/java/lab
 cd /opt/valkey-lab
 echo '${pom_b64}' | base64 -d > pom.xml
@@ -9,24 +9,6 @@ echo '${python_b64}' | base64 -d > lab.py
 mvn -B -ntp package -Dredisson.version=${redisson_version}
 cat > /etc/valkey-lab.env <<'EOF'
 DIRECT_HOST=${direct_host}
-NLB_HOST=${nlb_host}
-TARGET_GROUP=${target_group}
-AWS_REGION=${region}
-AWS_DEFAULT_REGION=${region}
-AWS_PAGER=
-EOF
-cat > /etc/systemd/system/valkey-router.service <<'EOF'
-[Unit]
-Description=Lab NLB target reconciliation
-After=network-online.target
-Wants=network-online.target
-[Service]
-EnvironmentFile=/etc/valkey-lab.env
-ExecStart=/usr/bin/python3 /opt/valkey-lab/lab.py router
-Restart=on-failure
-RestartSec=5
-[Install]
-WantedBy=multi-user.target
 EOF
 cat > /etc/systemd/system/valkey-independent.service <<'EOF'
 [Unit]
@@ -40,11 +22,8 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 EOF
-for variant in before-nlb after-nlb before-direct after-direct; do
-  case "$variant" in
-    *-nlb) host='${nlb_host}';;
-    *-direct) host='${direct_host}';;
-  esac
+for variant in before-direct after-direct; do
+  host='${direct_host}'
   cat > "/etc/systemd/system/valkey-$variant.service" <<EOF
 [Unit]
 Description=Redisson probe $variant
@@ -59,10 +38,10 @@ EOF
 done
 chmod -R a+rX /opt/valkey-lab
 systemctl daemon-reload
-systemctl enable --now valkey-router valkey-independent
+systemctl enable --now valkey-independent
 set -a
 source /etc/valkey-lab.env
 set +a
 python3 /opt/valkey-lab/lab.py ready
 # Start once only; never automatically restart Java probes.
-systemctl start valkey-before-nlb valkey-after-nlb valkey-before-direct valkey-after-direct
+systemctl start valkey-before-direct valkey-after-direct
