@@ -1,0 +1,8 @@
+app/target/
+infra/.terraform/
+*.tfstate*
+*.tfplan
+*.tfvars
+crash.log
+__pycache__/
+evidence/
