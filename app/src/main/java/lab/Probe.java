@@ -45,8 +45,8 @@ public final class Probe {
     }
 
     public static void main(String[] args) throws InterruptedException {
-        if (args.length != 2 || !args[0].matches("(before|after)-(nlb|direct)")) {
-            throw new IllegalArgumentException("Usage: Probe before-nlb|after-nlb|before-direct|after-direct redis://host:6379");
+        if (args.length != 2 || !args[0].matches("(before|after)-direct")) {
+            throw new IllegalArgumentException("Usage: Probe before-direct|after-direct redis://host:6379");
         }
         String variant = args[0];
         String id = UUID.randomUUID().toString();
