@@ -46,6 +46,7 @@ jobs:
           cache: maven
       - run: mvn -B -ntp -f app/pom.xml verify -Dredisson.version="$TF_VAR_redisson_version"
       - run: python3 -m py_compile infra/lab.py
+      - run: bash -n infra/cloudwatch-setup.sh
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.10.5
