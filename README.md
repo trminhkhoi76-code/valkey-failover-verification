@@ -1,5 +1,7 @@
 # Valkey failover verification
 
+> **Lab retired / cleanup configuration.** The active Terraform configuration intentionally declares no lab resources. Merging the cleanup PR triggers a destroy-only reconciliation through the existing S3 backend. Save all test evidence before merge: EC2 disk, Valkey data and CloudWatch logs will be deleted. Historical setup/test instructions below are retained for reproducibility and describe the last deployed revision (`a887fe335af67745c4cdfb57245239a77ac16a40`), not the active infrastructure.
+
 Disposable AWS sandbox to compare the original and proposed Redisson configurations via the direct primary endpoint during the **same real ElastiCache TestFailover**.
 
 ```mermaid
@@ -116,8 +118,13 @@ Use actual logs, not expected results. Proposed criteria: 60 consecutive success
 
 Recovery seconds = first success of sustained streak minus independent path's first sustained success (retain signed difference if client recovered earlier). Capture commit SHA, Redisson/Java/Valkey versions, AWS events/topology, DNS samples, Java logs, TCP peers and service restart count. If an endpoint never becomes writable, result is infrastructure failure/inconclusive for Redisson. If BEFORE and AFTER both recover, issue not reproduced under that scenario. Repeat up to three independent failovers subject to AWS limits and stable replication. This validates a production-like topology, not actual production behavior; match actual version, resolver, TLS, workload before claiming equivalence. No automatic failover on merge.
 
-## Cleanup
+## Cleanup (active configuration)
 
-GitHub Actions -> Valkey lab Terraform -> Run workflow on main -> operation destroy -> confirmation DESTROY-LAB. Save evidence first. Alternatively use Terraform destroy from the same backend and sandbox account. Verify all tagged resources have been removed; keep the state bucket if needed. Re-merging to main will provision the lab again. Do not leave it running.
+- Export CloudWatch CSV, AWS failover events, topology and any remaining socket/PID evidence before merging the cleanup PR. Logs and synthetic cache data are intentionally destroyed; no final backup is requested.
+- The active Terraform configuration has no resource declarations but keeps the AWS provider and the original S3 backend. PR plan should show **0 to add, 0 to change, 21 to destroy** if the deployed state is unchanged. Review actual addresses before merging.
+- Merging triggers the normal main apply job, with a guard rejecting non-delete resource changes. The job checks that Terraform state contains no remaining resource addresses after apply. Re-running apply will not recreate the lab.
+- The bootstrap S3 bucket `valkey-lab-tfstate`, IAM user `github-valkey-terraform`, deployment role `Valkey-GithubAction`, GitHub environment secrets and any service-linked roles created by AWS are outside the lab state and are not automatically deleted. Preserve them until cleanup has succeeded. Then, if dedicated to this lab and no longer needed, remove credentials and bootstrap resources separately. Do not remove shared AWS service-linked roles.
+- State-empty verification covers Terraform-managed resources, not out-of-band resources. Verify EC2/ElastiCache/CloudWatch and VPC consoles for any remaining lab resources.
+- To redeploy intentionally, restore the Terraform configuration and workflow from the last deployed revision in a new reviewed PR.
 
 References: [AWS TestFailover](https://docs.aws.amazon.com/AmazonElastiCache/latest/APIReference/API_TestFailover.html), [ElastiCache Multi-AZ](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/AutoFailover.html), [Redisson config](https://redisson.pro/docs/configuration/), [S3 backend](https://developer.hashicorp.com/terraform/language/backend/s3).

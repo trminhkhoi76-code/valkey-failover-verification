@@ -77,6 +77,12 @@ jobs:
             echo "::error::AWS_ACCOUNT_ID must match the configured Valkey-GithubAction role account"
             exit 1
           fi
+      - name: Verify cleanup target
+        run: |
+          if [[ "$TF_VAR_aws_account_id" != "134604497416" || "$AWS_REGION" != "ap-southeast-2" || "$STATE_BUCKET" != "valkey-lab-tfstate" || "$STATE_KEY" != "valkey-failover-verification/terraform.tfstate" ]]; then
+            echo "::error::Cleanup must target the original sandbox backend, account and region"
+            exit 1
+          fi
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
@@ -119,6 +125,12 @@ jobs:
             echo "::error::AWS_ACCOUNT_ID must match the configured Valkey-GithubAction role account"
             exit 1
           fi
+      - name: Verify cleanup target
+        run: |
+          if [[ "$TF_VAR_aws_account_id" != "134604497416" || "$AWS_REGION" != "ap-southeast-2" || "$STATE_BUCKET" != "valkey-lab-tfstate" || "$STATE_KEY" != "valkey-failover-verification/terraform.tfstate" ]]; then
+            echo "::error::Cleanup must target the original sandbox backend, account and region"
+            exit 1
+          fi
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
@@ -137,7 +149,19 @@ jobs:
           echo "Sandbox AWS account verified"
       - run: terraform -chdir=infra init -backend-config="bucket=$STATE_BUCKET" -backend-config="key=$STATE_KEY" -backend-config="region=$AWS_REGION"
       - run: terraform -chdir=infra plan -out=lab.tfplan -lock-timeout=5m
+      - name: Reject any non-delete resource changes
+        run: |
+          terraform -chdir=infra show -json lab.tfplan | jq -e 'all(.resource_changes[]?; .change.actions == ["delete"] or .change.actions == ["no-op"] or .change.actions == ["read"])' >/dev/null
       - run: terraform -chdir=infra apply -lock-timeout=5m lab.tfplan
+      - name: Verify lab Terraform state is empty
+        run: |
+          remaining="$(terraform -chdir=infra state list)"
+          if [[ -n "$remaining" ]]; then
+            printf '%s\n' "$remaining"
+            echo "::error::Lab state still contains resources"
+            exit 1
+          fi
+          echo "Cleanup verified: Terraform state contains no resource addresses."
 
   destroy:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'destroy' && inputs.confirmation == 'DESTROY-LAB'
@@ -162,6 +186,12 @@ jobs:
             echo "::error::AWS_ACCOUNT_ID must match the configured Valkey-GithubAction role account"
             exit 1
           fi
+      - name: Verify cleanup target
+        run: |
+          if [[ "$TF_VAR_aws_account_id" != "134604497416" || "$AWS_REGION" != "ap-southeast-2" || "$STATE_BUCKET" != "valkey-lab-tfstate" || "$STATE_KEY" != "valkey-failover-verification/terraform.tfstate" ]]; then
+            echo "::error::Cleanup must target the original sandbox backend, account and region"
+            exit 1
+          fi
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
@@ -181,3 +211,12 @@ jobs:
       - run: terraform -chdir=infra init -backend-config="bucket=$STATE_BUCKET" -backend-config="key=$STATE_KEY" -backend-config="region=$AWS_REGION"
       - run: terraform -chdir=infra plan -destroy -out=destroy.tfplan -lock-timeout=5m
       - run: terraform -chdir=infra apply -lock-timeout=5m destroy.tfplan
+      - name: Verify lab Terraform state is empty
+        run: |
+          remaining="$(terraform -chdir=infra state list)"
+          if [[ -n "$remaining" ]]; then
+            printf '%s\n' "$remaining"
+            echo "::error::Lab state still contains resources"
+            exit 1
+          fi
+          echo "Cleanup verified: Terraform state contains no resource addresses."
