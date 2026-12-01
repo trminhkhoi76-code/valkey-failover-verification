@@ -80,7 +80,15 @@ jobs:
           role-skip-session-tagging: true
           role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          retry-max-attempts: 3
+      - name: Verify assumed AWS account
+        run: |
+          actual_account="$(aws sts get-caller-identity --query Account --output text)"
+          if [[ "$actual_account" != "$TF_VAR_aws_account_id" ]]; then
+            echo "::error::AWS account does not match the configured sandbox account"
+            exit 1
+          fi
+          echo "Sandbox AWS account verified"
       - run: terraform -chdir=infra init -backend-config="bucket=$STATE_BUCKET" -backend-config="key=$STATE_KEY" -backend-config="region=$AWS_REGION"
       - run: terraform -chdir=infra plan -no-color -lock-timeout=5m
 
@@ -111,7 +119,15 @@ jobs:
           role-skip-session-tagging: true
           role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          retry-max-attempts: 3
+      - name: Verify assumed AWS account
+        run: |
+          actual_account="$(aws sts get-caller-identity --query Account --output text)"
+          if [[ "$actual_account" != "$TF_VAR_aws_account_id" ]]; then
+            echo "::error::AWS account does not match the configured sandbox account"
+            exit 1
+          fi
+          echo "Sandbox AWS account verified"
       - run: terraform -chdir=infra init -backend-config="bucket=$STATE_BUCKET" -backend-config="key=$STATE_KEY" -backend-config="region=$AWS_REGION"
       - run: terraform -chdir=infra plan -out=lab.tfplan -lock-timeout=5m
       - run: terraform -chdir=infra apply -lock-timeout=5m lab.tfplan
@@ -143,7 +159,15 @@ jobs:
           role-skip-session-tagging: true
           role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          retry-max-attempts: 3
+      - name: Verify assumed AWS account
+        run: |
+          actual_account="$(aws sts get-caller-identity --query Account --output text)"
+          if [[ "$actual_account" != "$TF_VAR_aws_account_id" ]]; then
+            echo "::error::AWS account does not match the configured sandbox account"
+            exit 1
+          fi
+          echo "Sandbox AWS account verified"
       - run: terraform -chdir=infra init -backend-config="bucket=$STATE_BUCKET" -backend-config="key=$STATE_KEY" -backend-config="region=$AWS_REGION"
       - run: terraform -chdir=infra plan -destroy -out=destroy.tfplan -lock-timeout=5m
       - run: terraform -chdir=infra apply -lock-timeout=5m destroy.tfplan
